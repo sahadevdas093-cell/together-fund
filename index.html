@@ -6,17 +6,18 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>TOGETHER FUND</title>
 <style>
-body{font-family:Arial;background:#f1f5f9;margin:0;padding:20px;color:#172033}
-.container{max-width:500px;margin:auto}
-.card{background:white;padding:20px;border-radius:14px;margin:15px 0;box-shadow:0 2px 10px #0001}
+body{font-family:Arial;background:#f1f5f9;margin:0;padding:16px;color:#172033}
+.container{max-width:520px;margin:auto}
+.card{background:white;padding:18px;border-radius:14px;margin:14px 0;box-shadow:0 2px 10px #0001}
 h1{text-align:center;color:#176b55}
 input,select,button{width:100%;padding:13px;margin:8px 0;box-sizing:border-box;border:1px solid #ccd3dd;border-radius:8px;font-size:16px}
 button{background:#176b55;color:white;border:0;font-weight:bold}
 button:disabled{opacity:.5}
 .small{color:#64748b;font-size:13px;text-align:center}
 .hidden{display:none}
-.record{border-bottom:1px solid #eee;padding:10px 0}
+.record,.member{border-bottom:1px solid #eee;padding:11px 0}
 .amount{font-size:28px;font-weight:bold;color:#176b55}
+.status{color:#b7791f;font-size:13px}
 </style>
 </head>
 <body>
@@ -42,6 +43,17 @@ button:disabled{opacity:.5}
 </div>
 
 <div class="card hidden" id="adminBox">
+<h3>Member Management</h3>
+<p class="small">Add member details. Login account will be created later.</p>
+<input id="newMemberName" placeholder="Member full name">
+<input id="newMemberEmail" type="email" placeholder="Member email address">
+<button id="addMemberBtn">Add Member</button>
+<p id="memberMessage"></p>
+<h3>Member List</h3>
+<div id="memberList">Loading members...</div>
+</div>
+
+<div class="card hidden" id="transactionBox">
 <h3>Admin: Add Fund Record</h3>
 <input id="memberUid" placeholder="Member UID">
 <select id="type">
@@ -55,7 +67,7 @@ button:disabled{opacity:.5}
 </div>
 
 <div class="card">
-<h3>My Fund Records</h3>
+<h3>Fund Records</h3>
 <div id="records">Loading records...</div>
 </div>
 </div>
@@ -64,7 +76,7 @@ button:disabled{opacity:.5}
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { getFirestore, doc, getDoc, collection, getDocs, query, where, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { getFirestore, doc, getDoc, collection, getDocs, query, where, addDoc, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyDJ3hBgA-pocUyPM7iBLG0EqNPtfyX-KSQ",
@@ -79,15 +91,15 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
-
 const $ = id => document.getElementById(id);
+
 let currentUser = null;
 let currentRole = "";
 
 $("loginBtn").onclick = async () => {
   $("message").textContent = "Please wait...";
   try {
-    await signInWithEmailAndPassword(auth,$("email").value,$("password").value);
+    await signInWithEmailAndPassword(auth,$("email").value.trim(),$("password").value);
     $("message").textContent = "";
   } catch(e) {
     $("message").textContent = "Login failed. Check email and password.";
@@ -115,7 +127,9 @@ onAuthStateChanged(auth, async user => {
     $("loginBox").classList.add("hidden");
     $("dashboard").classList.remove("hidden");
     $("adminBox").classList.toggle("hidden",currentRole !== "admin");
+    $("transactionBox").classList.toggle("hidden",currentRole !== "admin");
     await loadData();
+    if (currentRole === "admin") await loadMembers();
   } catch(e) {
     alert("Unable to load profile. Please try again.");
   }
@@ -125,13 +139,11 @@ async function loadData() {
   const summary = await getDoc(doc(db,"summary","main"));
   $("balance").textContent = summary.exists() ? (summary.data().totalBalance || 0) : 0;
 
-  let q;
-  if (currentRole === "admin") {
-    q = collection(db,"transactions");
-  } else {
-    q = query(collection(db,"transactions"),where("uid","==",currentUser.uid));
-  }
-  const result = await getDocs(q);
+  const recordsQuery = currentRole === "admin"
+    ? collection(db,"transactions")
+    : query(collection(db,"transactions"),where("uid","==",currentUser.uid));
+
+  const result = await getDocs(recordsQuery);
   $("records").innerHTML = "";
   if (result.empty) {
     $("records").textContent = "No records yet.";
@@ -141,11 +153,71 @@ async function loadData() {
     const r = item.data();
     const div = document.createElement("div");
     div.className = "record";
-    div.textContent = (r.type === "contribution" ? "Contribution" : "Withdrawal") +
+    div.textContent = (r.memberName ? r.memberName + " | " : "") +
+      (r.type === "contribution" ? "Contribution" : "Withdrawal") +
       " | ₹" + r.amount + " | " + (r.note || "");
     $("records").appendChild(div);
   });
 }
+
+async function loadMembers() {
+  const result = await getDocs(collection(db,"members"));
+  $("memberList").innerHTML = "";
+  if (result.empty) {
+    $("memberList").textContent = "No members added yet.";
+    return;
+  }
+  result.forEach(item => {
+    const m = item.data();
+    const div = document.createElement("div");
+    div.className = "member";
+    const name = document.createElement("strong");
+    name.textContent = m.name || "Unnamed member";
+    const email = document.createElement("div");
+    email.textContent = m.email || "";
+    const status = document.createElement("div");
+    status.className = "status";
+    status.textContent = "Status: " + (m.status || "Pending");
+    div.append(name,email,status);
+    $("memberList").appendChild(div);
+  });
+}
+
+$("addMemberBtn").onclick = async () => {
+  const name = $("newMemberName").value.trim();
+  const email = $("newMemberEmail").value.trim().toLowerCase();
+
+  if (!name || !email || !email.includes("@")) {
+    $("memberMessage").textContent = "Enter a valid name and email.";
+    return;
+  }
+
+  $("addMemberBtn").disabled = true;
+  try {
+    const existing = await getDocs(query(collection(db,"members"),where("email","==",email)));
+    if (!existing.empty) throw new Error("This email is already added.");
+
+    const allMembers = await getDocs(collection(db,"members"));
+    if (allMembers.size >= 9) throw new Error("Maximum 9 members allowed.");
+
+    await addDoc(collection(db,"members"),{
+      name:name,
+      email:email,
+      status:"Pending",
+      createdAt:serverTimestamp(),
+      addedBy:currentUser.uid
+    });
+
+    $("newMemberName").value = "";
+    $("newMemberEmail").value = "";
+    $("memberMessage").textContent = "Member details saved. Login account not created yet.";
+    await loadMembers();
+  } catch(e) {
+    $("memberMessage").textContent = e.message || "Could not add member.";
+  } finally {
+    $("addMemberBtn").disabled = false;
+  }
+};
 
 $("saveBtn").onclick = async () => {
   const uid = $("memberUid").value.trim();
@@ -157,12 +229,14 @@ $("saveBtn").onclick = async () => {
     $("adminMessage").textContent = "Enter valid Member UID and amount.";
     return;
   }
+
   $("saveBtn").disabled = true;
   try {
     const member = await getDoc(doc(db,"users",uid));
     if (!member.exists() || member.data().role !== "member") {
       throw new Error("Member UID not found.");
     }
+
     const recordRef = doc(collection(db,"transactions"));
     const summaryRef = doc(db,"summary","main");
 
@@ -184,6 +258,7 @@ $("saveBtn").onclick = async () => {
         addedBy:currentUser.uid
       });
     });
+
     $("adminMessage").textContent = "Record saved successfully.";
     $("amount").value = "";
     $("note").value = "";
