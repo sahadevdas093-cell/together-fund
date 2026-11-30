@@ -15,9 +15,15 @@ button{background:#176b55;color:white;border:0;font-weight:bold}
 button:disabled{opacity:.5}
 .small{color:#64748b;font-size:13px;text-align:center}
 .hidden{display:none}
-.record,.member{border-bottom:1px solid #eee;padding:11px 0}
+.record,.member{border-bottom:1px solid #eee;padding:13px 0}
 .amount{font-size:28px;font-weight:bold;color:#176b55}
 .status{color:#b7791f;font-size:13px}
+.record-date{font-size:12px;color:#64748b;margin-top:5px}
+.record-type{font-weight:bold;margin:5px 0}
+.contribution{color:#176b55}
+.withdrawal{color:#dc2626}
+.record-amount{font-size:18px;font-weight:bold}
+.record-note{font-size:14px;color:#475569;margin-top:5px}
 </style>
 </head>
 <body>
@@ -67,7 +73,8 @@ button:disabled{opacity:.5}
 </div>
 
 <div class="card">
-<h3>Fund Records</h3>
+<h3>Transaction History</h3>
+<p class="small">All fund contributions and withdrawals</p>
 <div id="records">Loading records...</div>
 </div>
 </div>
@@ -75,8 +82,15 @@ button:disabled{opacity:.5}
 
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { getFirestore, doc, getDoc, collection, getDocs, query, where, addDoc, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import {
+  getAuth, signInWithEmailAndPassword,
+  onAuthStateChanged, signOut
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+
+import {
+  getFirestore, doc, getDoc, collection, getDocs,
+  query, where, addDoc, runTransaction, serverTimestamp
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyDJ3hBgA-pocUyPM7iBLG0EqNPtfyX-KSQ",
@@ -91,134 +105,244 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
+
 const $ = id => document.getElementById(id);
 
 let currentUser = null;
 let currentRole = "";
 
+// Format date and time in Indian Standard Time
+function formatDateTime(timestamp) {
+  if (!timestamp || typeof timestamp.toDate !== "function") {
+    return "Date pending";
+  }
+
+  return timestamp.toDate().toLocaleString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true
+  });
+}
+
+// Login
 $("loginBtn").onclick = async () => {
   $("message").textContent = "Please wait...";
+
   try {
-    await signInWithEmailAndPassword(auth,$("email").value.trim(),$("password").value);
+    await signInWithEmailAndPassword(
+      auth,
+      $("email").value.trim(),
+      $("password").value
+    );
     $("message").textContent = "";
   } catch(e) {
     $("message").textContent = "Login failed. Check email and password.";
   }
 };
 
+// Authentication check
 onAuthStateChanged(auth, async user => {
   currentUser = user;
+
   if (!user) {
     $("loginBox").classList.remove("hidden");
     $("dashboard").classList.add("hidden");
     return;
   }
+
   try {
-    const snap = await getDoc(doc(db,"users",user.uid));
+    const snap = await getDoc(doc(db, "users", user.uid));
+
     if (!snap.exists()) {
       $("message").textContent = "Profile not found. Contact Admin.";
       await signOut(auth);
       return;
     }
+
     const profile = snap.data();
     currentRole = profile.role;
+
     $("userName").textContent = profile.name || user.email;
-    $("role").textContent = currentRole === "admin" ? "Administrator" : "Member";
+    $("role").textContent =
+      currentRole === "admin" ? "Administrator" : "Member";
+
     $("loginBox").classList.add("hidden");
     $("dashboard").classList.remove("hidden");
-    $("adminBox").classList.toggle("hidden",currentRole !== "admin");
-    $("transactionBox").classList.toggle("hidden",currentRole !== "admin");
+
+    $("adminBox").classList.toggle("hidden", currentRole !== "admin");
+    $("transactionBox").classList.toggle("hidden", currentRole !== "admin");
+
     await loadData();
-    if (currentRole === "admin") await loadMembers();
+
+    if (currentRole === "admin") {
+      await loadMembers();
+    }
+
   } catch(e) {
+    console.error(e);
     alert("Unable to load profile. Please try again.");
   }
 });
 
+// Load balance and transaction history
 async function loadData() {
-  const summary = await getDoc(doc(db,"summary","main"));
-  $("balance").textContent = summary.exists() ? (summary.data().totalBalance || 0) : 0;
+  const summary = await getDoc(doc(db, "summary", "main"));
+
+  $("balance").textContent = summary.exists()
+    ? (summary.data().totalBalance || 0).toLocaleString("en-IN")
+    : "0";
 
   const recordsQuery = currentRole === "admin"
-    ? collection(db,"transactions")
-    : query(collection(db,"transactions"),where("uid","==",currentUser.uid));
+    ? collection(db, "transactions")
+    : query(
+        collection(db, "transactions"),
+        where("uid", "==", currentUser.uid)
+      );
 
   const result = await getDocs(recordsQuery);
+
   $("records").innerHTML = "";
+
   if (result.empty) {
-    $("records").textContent = "No records yet.";
+    $("records").textContent = "No transactions yet.";
     return;
   }
-  result.forEach(item => {
-    const r = item.data();
+
+  // Latest transaction first
+  const records = result.docs.map(item => ({
+    id: item.id,
+    ...item.data()
+  }));
+
+  records.sort((a, b) => {
+    const timeA = a.createdAt?.toMillis?.() || 0;
+    const timeB = b.createdAt?.toMillis?.() || 0;
+    return timeB - timeA;
+  });
+
+  records.forEach(r => {
     const div = document.createElement("div");
     div.className = "record";
-    div.textContent = (r.memberName ? r.memberName + " | " : "") +
-      (r.type === "contribution" ? "Contribution" : "Withdrawal") +
-      " | ₹" + r.amount + " | " + (r.note || "");
+
+    const name = document.createElement("strong");
+    name.textContent = r.memberName || "Member";
+
+    const type = document.createElement("div");
+    type.className = "record-type " +
+      (r.type === "contribution" ? "contribution" : "withdrawal");
+
+    type.textContent = r.type === "contribution"
+      ? "Contribution"
+      : "Withdrawal";
+
+    const amount = document.createElement("div");
+    amount.className = "record-amount";
+    amount.textContent =
+      (r.type === "contribution" ? "+" : "-") +
+      " ₹" + Number(r.amount || 0).toLocaleString("en-IN");
+
+    const note = document.createElement("div");
+    note.className = "record-note";
+    note.textContent = r.note || "No description";
+
+    const date = document.createElement("div");
+    date.className = "record-date";
+    date.textContent = "Date & Time: " + formatDateTime(r.createdAt);
+
+    div.append(name, type, amount, note, date);
     $("records").appendChild(div);
   });
 }
 
+// Member management
 async function loadMembers() {
-  const result = await getDocs(collection(db,"members"));
+  const result = await getDocs(collection(db, "members"));
+
   $("memberList").innerHTML = "";
+
   if (result.empty) {
     $("memberList").textContent = "No members added yet.";
     return;
   }
+
   result.forEach(item => {
     const m = item.data();
+
     const div = document.createElement("div");
     div.className = "member";
+
     const name = document.createElement("strong");
     name.textContent = m.name || "Unnamed member";
+
     const email = document.createElement("div");
     email.textContent = m.email || "";
+
     const status = document.createElement("div");
     status.className = "status";
     status.textContent = "Status: " + (m.status || "Pending");
-    div.append(name,email,status);
+
+    div.append(name, email, status);
     $("memberList").appendChild(div);
   });
 }
 
+// Add member
 $("addMemberBtn").onclick = async () => {
   const name = $("newMemberName").value.trim();
   const email = $("newMemberEmail").value.trim().toLowerCase();
 
   if (!name || !email || !email.includes("@")) {
-    $("memberMessage").textContent = "Enter a valid name and email.";
+    $("memberMessage").textContent =
+      "Enter a valid name and email.";
     return;
   }
 
   $("addMemberBtn").disabled = true;
+
   try {
-    const existing = await getDocs(query(collection(db,"members"),where("email","==",email)));
-    if (!existing.empty) throw new Error("This email is already added.");
+    const existing = await getDocs(
+      query(collection(db, "members"), where("email", "==", email))
+    );
 
-    const allMembers = await getDocs(collection(db,"members"));
-    if (allMembers.size >= 9) throw new Error("Maximum 9 members allowed.");
+    if (!existing.empty) {
+      throw new Error("This email is already added.");
+    }
 
-    await addDoc(collection(db,"members"),{
-      name:name,
-      email:email,
-      status:"Pending",
-      createdAt:serverTimestamp(),
-      addedBy:currentUser.uid
+    const allMembers = await getDocs(collection(db, "members"));
+
+    if (allMembers.size >= 9) {
+      throw new Error("Maximum 9 members allowed.");
+    }
+
+    await addDoc(collection(db, "members"), {
+      name: name,
+      email: email,
+      status: "Pending",
+      createdAt: serverTimestamp(),
+      addedBy: currentUser.uid
     });
 
     $("newMemberName").value = "";
     $("newMemberEmail").value = "";
-    $("memberMessage").textContent = "Member details saved. Login account not created yet.";
+
+    $("memberMessage").textContent =
+      "Member details saved. Login account not created yet.";
+
     await loadMembers();
+
   } catch(e) {
-    $("memberMessage").textContent = e.message || "Could not add member.";
+    $("memberMessage").textContent =
+      e.message || "Could not add member.";
   } finally {
     $("addMemberBtn").disabled = false;
   }
 };
 
+// Add contribution or withdrawal
 $("saveBtn").onclick = async () => {
   const uid = $("memberUid").value.trim();
   const amount = Number($("amount").value);
@@ -226,51 +350,71 @@ $("saveBtn").onclick = async () => {
   const note = $("note").value.trim();
 
   if (!uid || !Number.isFinite(amount) || amount <= 0) {
-    $("adminMessage").textContent = "Enter valid Member UID and amount.";
+    $("adminMessage").textContent =
+      "Enter valid Member UID and amount.";
     return;
   }
 
   $("saveBtn").disabled = true;
+
   try {
-    const member = await getDoc(doc(db,"users",uid));
+    const member = await getDoc(doc(db, "users", uid));
+
     if (!member.exists() || member.data().role !== "member") {
       throw new Error("Member UID not found.");
     }
 
-    const recordRef = doc(collection(db,"transactions"));
-    const summaryRef = doc(db,"summary","main");
+    const recordRef = doc(collection(db, "transactions"));
+    const summaryRef = doc(db, "summary", "main");
 
     await runTransaction(db, async transaction => {
       const summary = await transaction.get(summaryRef);
-      const balance = summary.exists() ? Number(summary.data().totalBalance || 0) : 0;
+
+      const balance = summary.exists()
+        ? Number(summary.data().totalBalance || 0)
+        : 0;
+
       if (type === "withdrawal" && amount > balance) {
         throw new Error("Insufficient fund balance.");
       }
-      const newBalance = type === "contribution" ? balance + amount : balance - amount;
-      transaction.set(summaryRef,{totalBalance:newBalance});
-      transaction.set(recordRef,{
-        uid:uid,
-        memberName:member.data().name || member.data().email,
-        type:type,
-        amount:amount,
-        note:note,
-        createdAt:serverTimestamp(),
-        addedBy:currentUser.uid
+
+      const newBalance = type === "contribution"
+        ? balance + amount
+        : balance - amount;
+
+      transaction.set(summaryRef, {
+        totalBalance: newBalance
+      });
+
+      transaction.set(recordRef, {
+        uid: uid,
+        memberName: member.data().name || member.data().email,
+        type: type,
+        amount: amount,
+        note: note,
+        createdAt: serverTimestamp(),
+        addedBy: currentUser.uid
       });
     });
 
     $("adminMessage").textContent = "Record saved successfully.";
+
     $("amount").value = "";
     $("note").value = "";
+
     await loadData();
+
   } catch(e) {
-    $("adminMessage").textContent = e.message || "Could not save record.";
+    $("adminMessage").textContent =
+      e.message || "Could not save record.";
   } finally {
     $("saveBtn").disabled = false;
   }
 };
 
+// Logout
 $("logoutBtn").onclick = () => signOut(auth);
+
 </script>
 </body>
 </html>
