@@ -1,0 +1,201 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TOGETHER FUND</title>
+<style>
+body{font-family:Arial;background:#f1f5f9;margin:0;padding:20px;color:#172033}
+.container{max-width:500px;margin:auto}
+.card{background:white;padding:20px;border-radius:14px;margin:15px 0;box-shadow:0 2px 10px #0001}
+h1{text-align:center;color:#176b55}
+input,select,button{width:100%;padding:13px;margin:8px 0;box-sizing:border-box;border:1px solid #ccd3dd;border-radius:8px;font-size:16px}
+button{background:#176b55;color:white;border:0;font-weight:bold}
+button:disabled{opacity:.5}
+.small{color:#64748b;font-size:13px;text-align:center}
+.hidden{display:none}
+.record{border-bottom:1px solid #eee;padding:10px 0}
+.amount{font-size:28px;font-weight:bold;color:#176b55}
+</style>
+</head>
+<body>
+<div class="container">
+<h1>TOGETHER FUND</h1>
+<p class="small">Save Together • Grow Together</p>
+
+<div class="card" id="loginBox">
+<h3>Member Login</h3>
+<input id="email" type="email" placeholder="Email address">
+<input id="password" type="password" placeholder="Password">
+<button id="loginBtn">Login</button>
+<p id="message"></p>
+</div>
+
+<div id="dashboard" class="hidden">
+<div class="card">
+<h3>Welcome, <span id="userName"></span></h3>
+<p>Current Total Fund</p>
+<div class="amount">₹<span id="balance">0</span></div>
+<p id="role"></p>
+<button id="logoutBtn">Logout</button>
+</div>
+
+<div class="card hidden" id="adminBox">
+<h3>Admin: Add Fund Record</h3>
+<input id="memberUid" placeholder="Member UID">
+<select id="type">
+<option value="contribution">Contribution</option>
+<option value="withdrawal">Withdrawal</option>
+</select>
+<input id="amount" type="number" min="1" placeholder="Amount (₹)">
+<input id="note" placeholder="Description">
+<button id="saveBtn">Save Record</button>
+<p id="adminMessage"></p>
+</div>
+
+<div class="card">
+<h3>My Fund Records</h3>
+<div id="records">Loading records...</div>
+</div>
+</div>
+</div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getFirestore, doc, getDoc, collection, getDocs, query, where, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyDJ3hBgA-pocUyPM7iBLG0EqNPtfyX-KSQ",
+  authDomain: "together-fund-b6b98.firebaseapp.com",
+  projectId: "together-fund-b6b98",
+  storageBucket: "together-fund-b6b98.firebasestorage.app",
+  messagingSenderId: "889992097094",
+  appId: "1:889992097094:web:8ff2ca7b34a4b0d9394947",
+  measurementId: "G-JDK5J9CL4M"
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+
+const $ = id => document.getElementById(id);
+let currentUser = null;
+let currentRole = "";
+
+$("loginBtn").onclick = async () => {
+  $("message").textContent = "Please wait...";
+  try {
+    await signInWithEmailAndPassword(auth,$("email").value,$("password").value);
+    $("message").textContent = "";
+  } catch(e) {
+    $("message").textContent = "Login failed. Check email and password.";
+  }
+};
+
+onAuthStateChanged(auth, async user => {
+  currentUser = user;
+  if (!user) {
+    $("loginBox").classList.remove("hidden");
+    $("dashboard").classList.add("hidden");
+    return;
+  }
+  try {
+    const snap = await getDoc(doc(db,"users",user.uid));
+    if (!snap.exists()) {
+      $("message").textContent = "Profile not found. Contact Admin.";
+      await signOut(auth);
+      return;
+    }
+    const profile = snap.data();
+    currentRole = profile.role;
+    $("userName").textContent = profile.name || user.email;
+    $("role").textContent = currentRole === "admin" ? "Administrator" : "Member";
+    $("loginBox").classList.add("hidden");
+    $("dashboard").classList.remove("hidden");
+    $("adminBox").classList.toggle("hidden",currentRole !== "admin");
+    await loadData();
+  } catch(e) {
+    alert("Unable to load profile. Please try again.");
+  }
+});
+
+async function loadData() {
+  const summary = await getDoc(doc(db,"summary","main"));
+  $("balance").textContent = summary.exists() ? (summary.data().totalBalance || 0) : 0;
+
+  let q;
+  if (currentRole === "admin") {
+    q = collection(db,"transactions");
+  } else {
+    q = query(collection(db,"transactions"),where("uid","==",currentUser.uid));
+  }
+  const result = await getDocs(q);
+  $("records").innerHTML = "";
+  if (result.empty) {
+    $("records").textContent = "No records yet.";
+    return;
+  }
+  result.forEach(item => {
+    const r = item.data();
+    const div = document.createElement("div");
+    div.className = "record";
+    div.textContent = (r.type === "contribution" ? "Contribution" : "Withdrawal") +
+      " | ₹" + r.amount + " | " + (r.note || "");
+    $("records").appendChild(div);
+  });
+}
+
+$("saveBtn").onclick = async () => {
+  const uid = $("memberUid").value.trim();
+  const amount = Number($("amount").value);
+  const type = $("type").value;
+  const note = $("note").value.trim();
+
+  if (!uid || !Number.isFinite(amount) || amount <= 0) {
+    $("adminMessage").textContent = "Enter valid Member UID and amount.";
+    return;
+  }
+  $("saveBtn").disabled = true;
+  try {
+    const member = await getDoc(doc(db,"users",uid));
+    if (!member.exists() || member.data().role !== "member") {
+      throw new Error("Member UID not found.");
+    }
+    const recordRef = doc(collection(db,"transactions"));
+    const summaryRef = doc(db,"summary","main");
+
+    await runTransaction(db, async transaction => {
+      const summary = await transaction.get(summaryRef);
+      const balance = summary.exists() ? Number(summary.data().totalBalance || 0) : 0;
+      if (type === "withdrawal" && amount > balance) {
+        throw new Error("Insufficient fund balance.");
+      }
+      const newBalance = type === "contribution" ? balance + amount : balance - amount;
+      transaction.set(summaryRef,{totalBalance:newBalance});
+      transaction.set(recordRef,{
+        uid:uid,
+        memberName:member.data().name || member.data().email,
+        type:type,
+        amount:amount,
+        note:note,
+        createdAt:serverTimestamp(),
+        addedBy:currentUser.uid
+      });
+    });
+    $("adminMessage").textContent = "Record saved successfully.";
+    $("amount").value = "";
+    $("note").value = "";
+    await loadData();
+  } catch(e) {
+    $("adminMessage").textContent = e.message || "Could not save record.";
+  } finally {
+    $("saveBtn").disabled = false;
+  }
+};
+
+$("logoutBtn").onclick = () => signOut(auth);
+</script>
+</body>
+</html>
