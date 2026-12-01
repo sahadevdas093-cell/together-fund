@@ -1,0 +1,11 @@
+{
+  "name": "TOGETHER FUND",
+  "short_name": "Together Fund",
+  "description": "Save Together • Grow Together. Manage team contributions, withdrawals and fund records.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f1f5f9",
+  "theme_color": "#0f172a",
+  "orientation": "portrait"
+}
