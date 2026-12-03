@@ -167,15 +167,21 @@ button.danger{background:var(--red)}
 <!-- HISTORY -->
 <div class="card">
 <h3 id="historyTitle">Transaction History</h3>
-<input id="searchRecords" placeholder="Search transactions...">
-<select id="filterType">
-<option value="all">All Transactions</option>
-<option value="contribution">Contributions</option>
-<option value="withdrawal">Withdrawals</option>
-</select>
-<div id="recordsList">Loading records...</div>
-<button id="excelBtn" class="secondary">Download Excel (CSV)</button>
-<button id="pdfBtn" class="secondary">Print / Save as PDF</button>
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+
+import {
+  getAuth,signInWithEmailAndPassword,createUserWithEmailAndPassword,
+  onAuthStateChanged,signOut,sendPasswordResetEmail
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+
+import {
+  getFirestore,doc,getDoc,setDoc,updateDoc,collection,
+  getDocs,query,where,runTransaction,serverTimestamp
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+import {
+  getMessaging,getToken,onMessage
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
 </div>
 </section>
 </div>
