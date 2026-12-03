@@ -5,6 +5,12 @@ on:
   schedule:
     - cron: "30 18 6 * *"
   workflow_dispatch:
+    inputs:
+      test_mode:
+        description: "Send test notification only to Admin"
+        required: true
+        type: boolean
+        default: false
 
 jobs:
   send-reminders:
@@ -22,7 +28,8 @@ jobs:
       - name: Install Firebase Admin SDK
         run: npm install firebase-admin
 
-      - name: Send monthly reminders
+      - name: Send reminders
         run: node send-reminders.js
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          TEST_MODE: ${{ inputs.test_mode }}
