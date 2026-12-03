@@ -13,35 +13,50 @@ const db = admin.firestore();
 const messaging = admin.messaging();
 
 async function sendMonthlyReminders() {
-  // Check India date: reminder sirf 7th ko bhejna hai
+  const testMode = process.env.TEST_MODE === "true";
+
   const indiaDate = new Date().toLocaleDateString("en-CA", {
     timeZone: "Asia/Kolkata"
   });
 
-  if (indiaDate.slice(8, 10) !== "07") {
+  // Normal reminder sirf 7th ko bhejna hai
+  if (!testMode && indiaDate.slice(8, 10) !== "07") {
     console.log("Today is not the 7th in India. No reminder sent.");
     return;
   }
 
   const monthId = indiaDate.slice(0, 7);
 
-  // Prevent duplicate monthly reminders
+  // Test mode monthly log ko check ya update nahi karega
   const logRef = db.collection("reminderLogs").doc(monthId);
-  const logSnap = await logRef.get();
 
-  if (logSnap.exists) {
-    console.log("Monthly reminder already sent.");
-    return;
+  if (!testMode) {
+    const logSnap = await logRef.get();
+
+    if (logSnap.exists) {
+      console.log("Monthly reminder already sent.");
+      return;
+    }
   }
 
+  // Users ke roles check karo
   const usersSnap = await db.collection("users").get();
 
   const eligibleUsers = new Set(
     usersSnap.docs
-      .filter(doc => ["member", "admin"].includes(doc.data().role))
+      .filter(doc => {
+        const role = String(doc.data().role || "").toLowerCase();
+
+        if (testMode) {
+          return role === "admin";
+        }
+
+        return role === "admin" || role === "member";
+      })
       .map(doc => doc.id)
   );
 
+  // Registered device tokens
   const tokensSnap = await db.collection("fcmTokens").get();
 
   const tokenDocs = tokensSnap.docs.filter(doc => {
@@ -50,13 +65,13 @@ async function sendMonthlyReminders() {
   });
 
   if (tokenDocs.length === 0) {
-    console.log("No registered devices found.");
+    console.log("No eligible registered devices found.");
     return;
   }
 
   let successCount = 0;
+  let failureCount = 0;
 
-  // FCM allows up to 500 tokens per batch
   for (let i = 0; i < tokenDocs.length; i += 500) {
     const batch = tokenDocs.slice(i, i + 500);
 
@@ -64,8 +79,13 @@ async function sendMonthlyReminders() {
       tokens: batch.map(doc => doc.data().token),
 
       notification: {
-        title: "TOGETHER FUND - Payment Reminder",
-        body: "Dear Member, your monthly contribution of ₹2,000 is due on the 10th. Please make your payment on time."
+        title: testMode
+          ? "TOGETHER FUND - Test Notification"
+          : "TOGETHER FUND - Payment Reminder",
+
+        body: testMode
+          ? "Success! Your TOGETHER FUND notification system is working."
+          : "Dear Member, your monthly contribution of ₹2,000 is due on the 10th. Please make your payment on time."
       },
 
       webpush: {
@@ -79,8 +99,9 @@ async function sendMonthlyReminders() {
     });
 
     successCount += response.successCount;
+    failureCount += response.failureCount;
 
-    // Remove invalid device tokens
+    // Invalid device tokens remove karo
     for (let j = 0; j < response.responses.length; j++) {
       if (!response.responses[j].success) {
         const code = response.responses[j].error?.code || "";
@@ -95,13 +116,20 @@ async function sendMonthlyReminders() {
     }
   }
 
-  await logRef.set({
-    month: monthId,
-    sentAt: admin.firestore.FieldValue.serverTimestamp(),
-    successfulDevices: successCount
-  });
+  // Test mode monthly log save nahi karega
+  if (!testMode) {
+    await logRef.set({
+      month: monthId,
+      sentAt: admin.firestore.FieldValue.serverTimestamp(),
+      successfulDevices: successCount
+    });
+  }
 
-  console.log("Reminder process completed. Successful devices:", successCount);
+  console.log(
+    testMode ? "TEST completed." : "Monthly reminder completed.",
+    "Successful:", successCount,
+    "Failed:", failureCount
+  );
 }
 
 sendMonthlyReminders().catch(error => {
