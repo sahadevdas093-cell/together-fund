@@ -44,12 +44,12 @@ button.danger{background:var(--red)}
 </head>
 <body>
 <div class="container">
+
 <header>
 <h1>TOGETHER FUND</h1>
 <p>Save Together • Grow Together</p>
 </header>
 
-<!-- LOGIN -->
 <section id="loginSection" class="card">
 <div class="card" style="background:#eef6ff;border:1px solid #cbdcf2">
 <h2>Our Mission</h2>
@@ -68,7 +68,6 @@ button.danger{background:var(--red)}
 <p id="loginMessage" class="message"></p>
 </section>
 
-<!-- REGISTRATION -->
 <section id="registerSection" class="card hidden">
 <h2>Create Account</h2>
 <p class="small">New accounts need Admin approval before login access.</p>
@@ -80,15 +79,14 @@ button.danger{background:var(--red)}
 <p id="registerMessage" class="message"></p>
 </section>
 
-<!-- PENDING / REJECTED -->
 <section id="statusSection" class="card hidden">
 <h2 id="statusTitle">Account Pending</h2>
 <p id="statusText">Your account is waiting for Admin approval.</p>
 <button id="statusLogoutBtn">Logout</button>
 </section>
 
-<!-- DASHBOARD -->
 <section id="dashboard" class="hidden">
+
 <div class="card">
 <p class="small">Welcome</p>
 <h2 id="welcomeName">User</h2>
@@ -98,8 +96,16 @@ button.danger{background:var(--red)}
 <button id="logoutBtn" class="secondary">Logout</button>
 </div>
 
-<!-- ADMIN -->
+<!-- PUSH NOTIFICATION SETUP -->
+<div class="card">
+<h3>Mobile Notifications</h3>
+<p class="small">Enable notifications to receive your monthly ₹2,000 contribution reminder on the 7th.</p>
+<button id="enableNotificationsBtn">Enable Notifications</button>
+<p id="notificationMessage" class="message"></p>
+</div>
+
 <section id="adminPanel" class="hidden">
+
 <div class="card">
 <h2>Admin Dashboard</h2>
 <div class="stats">
@@ -138,10 +144,11 @@ button.danger{background:var(--red)}
 <button id="saveTransactionBtn">Save Fund Record</button>
 <p id="transactionMessage" class="message"></p>
 </div>
+
 </section>
 
-<!-- MEMBER -->
 <section id="memberPanel" class="hidden">
+
 <div class="card">
 <h3>My Account</h3>
 <p class="small">You can view only your own fund transactions.</p>
@@ -162,40 +169,43 @@ button.danger{background:var(--red)}
 <h3>My Emergency Requests</h3>
 <div id="myEmergencyRequests">Loading...</div>
 </div>
+
 </section>
 
-<!-- HISTORY -->
 <div class="card">
 <h3 id="historyTitle">Transaction History</h3>
-import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-
-import {
-  getAuth,signInWithEmailAndPassword,createUserWithEmailAndPassword,
-  onAuthStateChanged,signOut,sendPasswordResetEmail
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-
-import {
-  getFirestore,doc,getDoc,setDoc,updateDoc,collection,
-  getDocs,query,where,runTransaction,serverTimestamp
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-
-import {
-  getMessaging,getToken,onMessage
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
+<input id="searchRecords" placeholder="Search records">
+<select id="filterType">
+<option value="all">All Transactions</option>
+<option value="contribution">Contributions</option>
+<option value="withdrawal">Withdrawals</option>
+</select>
+<div id="recordsList">Loading...</div>
+<div class="no-print">
+<button id="excelBtn" class="secondary">Download Excel (CSV)</button>
+<button id="pdfBtn" class="secondary">Print / Save PDF</button>
 </div>
+</div>
+
 </section>
 </div>
 
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+
 import {
 getAuth,signInWithEmailAndPassword,createUserWithEmailAndPassword,
 onAuthStateChanged,signOut,sendPasswordResetEmail
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+
 import {
 getFirestore,doc,getDoc,setDoc,updateDoc,collection,
 getDocs,query,where,runTransaction,serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+import {
+getMessaging,getToken,onMessage
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
 
 const firebaseConfig={
 apiKey:"AIzaSyDJ3hBgA-pocUyPM7iBLG0EqNPtfyX-KSQ",
@@ -210,7 +220,10 @@ measurementId:"G-JDK5J9CL4M"
 const app=initializeApp(firebaseConfig);
 const auth=getAuth(app);
 const db=getFirestore(app);
+const messaging=getMessaging(app);
 const $=id=>document.getElementById(id);
+
+const VAPID_KEY="BJuDwTzvN5l6qEzx7VFG0lCD0S7M6aWNktrwkT9il5-Z7YhmvTfErm1_F1_bU-oPF3JQdMrUmK-vAzhetrRpBbQ";
 
 let currentUser=null;
 let currentProfile=null;
@@ -236,16 +249,99 @@ year:"numeric",hour:"2-digit",minute:"2-digit",hour12:true
 });
 }
 
+// PUSH NOTIFICATION ENABLE BUTTON
+$("enableNotificationsBtn").onclick=async()=>{
+const btn=$("enableNotificationsBtn");
+const msg=$("notificationMessage");
+
+if(!currentUser||!currentProfile||
+!["admin","member"].includes(currentProfile.role)){
+msg.textContent="Only approved users can enable notifications.";
+return;
+}
+
+if(!("Notification" in window)||!("serviceWorker" in navigator)){
+msg.textContent="This browser does not support notifications.";
+return;
+}
+
+btn.disabled=true;
+msg.textContent="Enabling notifications. Please wait...";
+
+try{
+const permission=await Notification.requestPermission();
+
+if(permission!=="granted"){
+throw new Error("Notification permission was not granted. Please allow notifications in browser settings.");
+}
+
+// Separate notification worker scope, so existing sw.js remains unchanged.
+const registration=await navigator.serviceWorker.register(
+"./firebase-messaging-sw.js",
+{scope:"./fcm-notifications/"}
+);
+
+await navigator.serviceWorker.ready;
+
+const token=await getToken(messaging,{
+vapidKey:VAPID_KEY,
+serviceWorkerRegistration:registration
+});
+
+if(!token){
+throw new Error("Could not get notification token. Please try again.");
+}
+
+await setDoc(doc(db,"fcmTokens",currentUser.uid),{
+uid:currentUser.uid,
+token:token,
+updatedAt:serverTimestamp()
+});
+
+msg.textContent="Notifications enabled successfully on this phone!";
+btn.textContent="Notifications Enabled";
+
+}catch(error){
+console.error("Notification setup error:",error);
+msg.textContent="Unable to enable notifications: "+error.message;
+}finally{
+btn.disabled=false;
+}
+};
+
+// Receive notifications when app is open
+onMessage(messaging,async(payload)=>{
+const title=payload.notification?.title||"TOGETHER FUND";
+const body=payload.notification?.body||"Your monthly contribution reminder.";
+
+try{
+const registration=await navigator.serviceWorker.getRegistration(
+"./fcm-notifications/"
+);
+if(registration){
+await registration.showNotification(title,{
+body:body,
+icon:"./icon-512.png"
+});
+}
+}catch(error){
+console.error("Foreground notification error:",error);
+}
+});
+
 $("showRegisterBtn").onclick=()=>{
 $("registerMessage").textContent="";
 showOnly("registerSection");
 };
+
 $("backLoginBtn").onclick=()=>showOnly("loginSection");
 
 $("loginBtn").onclick=async()=>{
 $("loginMessage").textContent="Please wait...";
 try{
-await signInWithEmailAndPassword(auth,$("loginEmail").value.trim(),$("loginPassword").value);
+await signInWithEmailAndPassword(
+auth,$("loginEmail").value.trim(),$("loginPassword").value
+);
 $("loginMessage").textContent="";
 }catch(error){
 $("loginMessage").textContent="Login failed. Check your email and password.";
@@ -254,11 +350,16 @@ $("loginMessage").textContent="Login failed. Check your email and password.";
 
 $("resetBtn").onclick=async()=>{
 const email=$("loginEmail").value.trim();
-if(!email){$("loginMessage").textContent="Enter your email address first.";return;}
+if(!email){
+$("loginMessage").textContent="Enter your email address first.";
+return;
+}
 try{
 await sendPasswordResetEmail(auth,email);
 $("loginMessage").textContent="Password reset email sent. Check your inbox.";
-}catch(error){$("loginMessage").textContent=error.message;}
+}catch(error){
+$("loginMessage").textContent=error.message;
+}
 };
 
 // Self registration
@@ -266,19 +367,24 @@ $("registerBtn").onclick=async()=>{
 const name=$("regName").value.trim();
 const email=$("regEmail").value.trim().toLowerCase();
 const password=$("regPassword").value;
+
 if(!name||!email||password.length<6){
 $("registerMessage").textContent="Enter your name, valid email and password of at least 6 characters.";
 return;
 }
+
 $("registerBtn").disabled=true;
 registrationInProgress=true;
 let createdUser=null;
+
 try{
 const credential=await createUserWithEmailAndPassword(auth,email,password);
 createdUser=credential.user;
+
 await setDoc(doc(db,"users",createdUser.uid),{
 name,email,role:"pending",createdAt:serverTimestamp()
 });
+
 await signOut(auth);
 $("registerMessage").textContent="Registration successful! Your account is waiting for Admin approval.";
 $("regName").value="";
@@ -286,10 +392,15 @@ $("regEmail").value="";
 $("regPassword").value="";
 showOnly("loginSection");
 $("loginMessage").textContent="Account created. Please wait for Admin approval.";
+
 }catch(error){
-if(createdUser){try{await signOut(auth);}catch(e){}}
+if(createdUser){
+try{await signOut(auth);}catch(e){}
+}
 $("registerMessage").textContent=
-error.code==="auth/email-already-in-use"?"This email is already registered.":"Registration failed: "+error.message;
+error.code==="auth/email-already-in-use"
+?"This email is already registered."
+:"Registration failed: "+error.message;
 }finally{
 registrationInProgress=false;
 $("registerBtn").disabled=false;
@@ -299,7 +410,9 @@ $("registerBtn").disabled=false;
 // Auth state
 onAuthStateChanged(auth,async user=>{
 if(registrationInProgress)return;
+
 currentUser=user;
+
 if(!user){
 currentProfile=null;
 showOnly("loginSection");
@@ -307,37 +420,50 @@ $("adminPanel").classList.add("hidden");
 $("memberPanel").classList.add("hidden");
 return;
 }
+
 try{
 const profileSnap=await getDoc(doc(db,"users",user.uid));
+
 if(!profileSnap.exists()){
 $("statusTitle").textContent="Profile Not Found";
 $("statusText").textContent="Please contact the Admin.";
 showOnly("statusSection");
 return;
 }
+
 currentProfile=profileSnap.data();
+
 if(currentProfile.role==="pending"){
 $("statusTitle").textContent="Approval Pending";
 $("statusText").textContent="Your registration is successful. Please wait for Admin approval.";
-showOnly("statusSection");return;
+showOnly("statusSection");
+return;
 }
+
 if(currentProfile.role==="rejected"){
 $("statusTitle").textContent="Registration Not Approved";
 $("statusText").textContent="Your account has not been approved. Please contact the Admin.";
-showOnly("statusSection");return;
+showOnly("statusSection");
+return;
 }
+
 if(currentProfile.role!=="admin"&&currentProfile.role!=="member"){
 $("statusTitle").textContent="Account Status";
 $("statusText").textContent="Your account does not have access.";
-showOnly("statusSection");return;
+showOnly("statusSection");
+return;
 }
+
 $("welcomeName").textContent=currentProfile.name||user.email;
 $("welcomeRole").textContent=currentProfile.role==="admin"?"Administrator":"Approved Member";
 $("adminPanel").classList.toggle("hidden",currentProfile.role!=="admin");
 $("memberPanel").classList.toggle("hidden",currentProfile.role!=="member");
+
 showOnly("dashboard");
+
 await loadSummary();
 await loadRecords();
+
 if(currentProfile.role==="admin"){
 await loadMembers();
 await loadAdminEmergencyRequests();
@@ -345,6 +471,7 @@ await loadAdminEmergencyRequests();
 await loadMyEmergencyRequests();
 await updateEligibility();
 }
+
 }catch(error){
 console.error(error);
 alert("Unable to load account. Please refresh and try again.");
@@ -361,9 +488,14 @@ async function loadRecords(){
 const recordsQuery=currentProfile.role==="admin"
 ?collection(db,"transactions")
 :query(collection(db,"transactions"),where("uid","==",currentUser.uid));
+
 const snap=await getDocs(recordsQuery);
 allRecords=snap.docs.map(d=>({id:d.id,...d.data()}));
-allRecords.sort((a,b)=>(b.createdAt?.toMillis?.()||0)-(a.createdAt?.toMillis?.()||0));
+
+allRecords.sort((a,b)=>
+(b.createdAt?.toMillis?.()||0)-(a.createdAt?.toMillis?.()||0)
+);
+
 if(currentProfile.role==="admin"){
 let contributions=0,withdrawals=0;
 allRecords.forEach(r=>{
@@ -383,27 +515,49 @@ const search=$("searchRecords").value.trim().toLowerCase();
 const filter=$("filterType").value;
 const list=$("recordsList");
 list.innerHTML="";
+
 const filtered=allRecords.filter(r=>{
 const matchesType=filter==="all"||r.type===filter;
 const text=[r.memberName,r.note,r.type,r.amount].join(" ").toLowerCase();
 return matchesType&&text.includes(search);
 });
-if(!filtered.length){list.textContent="No transactions found.";return;}
+
+if(!filtered.length){
+list.textContent="No transactions found.";
+return;
+}
+
 filtered.forEach(r=>{
-const item=document.createElement("div");item.className="item";
-const title=document.createElement("div");title.className="item-title";
-title.textContent=currentProfile.role==="admin"?(r.memberName||"Member"):(r.type==="contribution"?"My Contribution":"My Withdrawal");
+const item=document.createElement("div");
+item.className="item";
+
+const title=document.createElement("div");
+title.className="item-title";
+title.textContent=currentProfile.role==="admin"
+?(r.memberName||"Member")
+:(r.type==="contribution"?"My Contribution":"My Withdrawal");
+
 const type=document.createElement("div");
 type.className=r.type==="contribution"?"green":"red";
 type.textContent=r.type==="contribution"?"Contribution":"Withdrawal";
+
 const amount=document.createElement("strong");
 amount.className=r.type==="contribution"?"green":"red";
 amount.textContent=(r.type==="contribution"?"+ ":"- ")+"₹"+money(r.amount);
-const note=document.createElement("div");note.className="muted";note.textContent=r.note||"No description";
-const date=document.createElement("div");date.className="muted";date.textContent=dateText(r.createdAt);
-item.append(title,type,amount,note,date);list.appendChild(item);
+
+const note=document.createElement("div");
+note.className="muted";
+note.textContent=r.note||"No description";
+
+const date=document.createElement("div");
+date.className="muted";
+date.textContent=dateText(r.createdAt);
+
+item.append(title,type,amount,note,date);
+list.appendChild(item);
 });
 }
+
 $("searchRecords").addEventListener("input",renderRecords);
 $("filterType").addEventListener("change",renderRecords);
 
@@ -411,49 +565,107 @@ $("filterType").addEventListener("change",renderRecords);
 async function loadMembers(){
 const snap=await getDocs(collection(db,"users"));
 const users=snap.docs.map(d=>({uid:d.id,...d.data()}));
+
 approvedMembers=users.filter(u=>u.role==="member");
 const pending=users.filter(u=>u.role==="pending");
+
 $("memberCount").textContent=approvedMembers.length+" / 9";
 $("pendingCount").textContent=pending.length;
-const pendingList=$("pendingList");pendingList.innerHTML="";
-if(!pending.length){pendingList.textContent="No pending requests.";}
-else pending.forEach(u=>{
-const item=document.createElement("div");item.className="item";
-const name=document.createElement("strong");name.textContent=u.name||"Unnamed";
-const email=document.createElement("div");email.className="muted";email.textContent=u.email||"";
-const actions=document.createElement("div");actions.className="actions";
-const approve=document.createElement("button");approve.textContent="Approve";approve.onclick=()=>approveMember(u.uid);
-const reject=document.createElement("button");reject.textContent="Reject";reject.className="danger";reject.onclick=()=>rejectMember(u.uid);
-actions.append(approve,reject);item.append(name,email,actions);pendingList.appendChild(item);
+
+const pendingList=$("pendingList");
+pendingList.innerHTML="";
+
+if(!pending.length){
+pendingList.textContent="No pending requests.";
+}else{
+pending.forEach(u=>{
+const item=document.createElement("div");
+item.className="item";
+
+const name=document.createElement("strong");
+name.textContent=u.name||"Unnamed";
+
+const email=document.createElement("div");
+email.className="muted";
+email.textContent=u.email||"";
+
+const actions=document.createElement("div");
+actions.className="actions";
+
+const approve=document.createElement("button");
+approve.textContent="Approve";
+approve.onclick=()=>approveMember(u.uid);
+
+const reject=document.createElement("button");
+reject.textContent="Reject";
+reject.className="danger";
+reject.onclick=()=>rejectMember(u.uid);
+
+actions.append(approve,reject);
+item.append(name,email,actions);
+pendingList.appendChild(item);
 });
-const allList=$("allMembersList");allList.innerHTML="";
+}
+
+const allList=$("allMembersList");
+allList.innerHTML="";
+
 users.filter(u=>u.role!=="admin").forEach(u=>{
-const item=document.createElement("div");item.className="item";
-const name=document.createElement("strong");name.textContent=u.name||"Unnamed";
-const email=document.createElement("div");email.className="muted";email.textContent=u.email||"";
-const status=document.createElement("div");status.className="muted";status.textContent="Status: "+u.role;
-item.append(name,email,status);allList.appendChild(item);
+const item=document.createElement("div");
+item.className="item";
+
+const name=document.createElement("strong");
+name.textContent=u.name||"Unnamed";
+
+const email=document.createElement("div");
+email.className="muted";
+email.textContent=u.email||"";
+
+const status=document.createElement("div");
+status.className="muted";
+status.textContent="Status: "+u.role;
+
+item.append(name,email,status);
+allList.appendChild(item);
 });
-const select=$("memberSelect");select.innerHTML='<option value="">Select member</option>';
+
+const select=$("memberSelect");
+select.innerHTML='<option value="">Select member</option>';
+
 approvedMembers.forEach(u=>{
-const option=document.createElement("option");option.value=u.uid;option.textContent=u.name||u.email;select.appendChild(option);
+const option=document.createElement("option");
+option.value=u.uid;
+option.textContent=u.name||u.email;
+select.appendChild(option);
 });
 }
 
 async function approveMember(uid){
 try{
-const snap=await getDocs(query(collection(db,"users"),where("role","==","member")));
-if(snap.size>=9){alert("Maximum 9 approved members allowed.");return;}
-await updateDoc(doc(db,"users",uid),{role:"member"});
-await loadMembers();alert("Member approved successfully.");
-}catch(error){alert("Approval failed: "+error.message);}
+const snap=await getDocs(
+query(collection(db,"users"),where("role","==","member"))
+);
+if(snap.size>=9){
+alert("Maximum 9 approved members allowed.");
+return;
 }
+await updateDoc(doc(db,"users",uid),{role:"member"});
+await loadMembers();
+alert("Member approved successfully.");
+}catch(error){
+alert("Approval failed: "+error.message);
+}
+}
+
 async function rejectMember(uid){
 if(!confirm("Are you sure you want to reject this registration?"))return;
 try{
 await updateDoc(doc(db,"users",uid),{role:"rejected"});
-await loadMembers();alert("Registration rejected.");
-}catch(error){alert("Could not reject: "+error.message);}
+await loadMembers();
+alert("Registration rejected.");
+}catch(error){
+alert("Could not reject: "+error.message);
+}
 }
 
 // Admin contribution / manual withdrawal
@@ -462,51 +674,84 @@ const uid=$("memberSelect").value;
 const amount=Number($("transactionAmount").value);
 const type=$("transactionType").value;
 const note=$("transactionNote").value.trim();
+
 if(!uid||!Number.isFinite(amount)||amount<=0){
-$("transactionMessage").textContent="Select a member and enter a valid amount.";return;
+$("transactionMessage").textContent="Select a member and enter a valid amount.";
+return;
 }
+
 $("saveTransactionBtn").disabled=true;
 $("transactionMessage").textContent="Saving...";
+
 try{
 const member=approvedMembers.find(u=>u.uid===uid);
 if(!member)throw new Error("Approved member not found.");
+
 const summaryRef=doc(db,"summary","main");
 const recordRef=doc(collection(db,"transactions"));
+
 await runTransaction(db,async tx=>{
 const summary=await tx.get(summaryRef);
 const balance=summary.exists()?Number(summary.data().totalBalance||0):0;
-if(type==="withdrawal"&&amount>balance)throw new Error("Insufficient fund balance.");
+
+if(type==="withdrawal"&&amount>balance){
+throw new Error("Insufficient fund balance.");
+}
+
 const newBalance=type==="contribution"?balance+amount:balance-amount;
+
 tx.set(summaryRef,{totalBalance:newBalance});
 tx.set(recordRef,{
 uid,memberName:member.name||member.email,type,amount,note,
 createdAt:serverTimestamp(),addedBy:currentUser.uid
 });
 });
+
 $("transactionMessage").textContent="Record saved successfully!";
-$("transactionAmount").value="";$("transactionNote").value="";
-await loadSummary();await loadRecords();
-}catch(error){$("transactionMessage").textContent=error.message;}
-finally{$("saveTransactionBtn").disabled=false;}
+$("transactionAmount").value="";
+$("transactionNote").value="";
+
+await loadSummary();
+await loadRecords();
+
+}catch(error){
+$("transactionMessage").textContent=error.message;
+}finally{
+$("saveTransactionBtn").disabled=false;
+}
 };
 
 // Member balance calculation
 async function getMemberFigures(uid){
-const recordsSnap=await getDocs(query(collection(db,"transactions"),where("uid","==",uid)));
+const recordsSnap=await getDocs(
+query(collection(db,"transactions"),where("uid","==",uid))
+);
+
 let contributions=0,withdrawals=0;
+
 recordsSnap.forEach(d=>{
 const r=d.data();
 if(r.type==="contribution")contributions+=Number(r.amount||0);
 if(r.type==="withdrawal")withdrawals+=Number(r.amount||0);
 });
-const requestsSnap=await getDocs(query(collection(db,"emergencyRequests"),where("uid","==",uid)));
+
+const requestsSnap=await getDocs(
+query(collection(db,"emergencyRequests"),where("uid","==",uid))
+);
+
 let pending=0;
+
 requestsSnap.forEach(d=>{
 const r=d.data();
 if(r.status==="pending")pending+=Number(r.amount||0);
 });
+
 const net=contributions-withdrawals;
-return {contributions,withdrawals,pending,net,eligible:Math.max(0,net-1000-pending)};
+
+return {
+contributions,withdrawals,pending,net,
+eligible:Math.max(0,net-1000-pending)
+};
 }
 
 async function updateEligibility(){
@@ -524,17 +769,24 @@ $("eligibleAmount").textContent="0";
 $("submitEmergencyBtn").onclick=async()=>{
 const amount=Number($("emergencyAmount").value);
 const reason=$("emergencyReason").value.trim();
+
 if(!Number.isFinite(amount)||amount<=0||!reason){
-$("emergencyMessage").textContent="Enter a valid amount and reason.";return;
+$("emergencyMessage").textContent="Enter a valid amount and reason.";
+return;
 }
+
 $("submitEmergencyBtn").disabled=true;
 $("emergencyMessage").textContent="Checking eligibility...";
+
 try{
 const figures=await getMemberFigures(currentUser.uid);
+
 if(amount>figures.eligible){
 throw new Error("Your available request limit is ₹"+money(figures.eligible)+".");
 }
+
 const requestRef=doc(collection(db,"emergencyRequests"));
+
 await setDoc(requestRef,{
 uid:currentUser.uid,
 amount,
@@ -542,67 +794,137 @@ reason,
 status:"pending",
 createdAt:serverTimestamp()
 });
+
 $("emergencyAmount").value="";
 $("emergencyReason").value="";
 $("emergencyMessage").textContent="Emergency request submitted. Waiting for Admin approval.";
+
 await loadMyEmergencyRequests();
 await updateEligibility();
-}catch(error){$("emergencyMessage").textContent=error.message;}
-finally{$("submitEmergencyBtn").disabled=false;}
+
+}catch(error){
+$("emergencyMessage").textContent=error.message;
+}finally{
+$("submitEmergencyBtn").disabled=false;
+}
 };
 
 // Member request history
 async function loadMyEmergencyRequests(){
-const list=$("myEmergencyRequests");list.innerHTML="Loading...";
+const list=$("myEmergencyRequests");
+list.innerHTML="Loading...";
+
 try{
-const snap=await getDocs(query(collection(db,"emergencyRequests"),where("uid","==",currentUser.uid)));
+const snap=await getDocs(
+query(collection(db,"emergencyRequests"),where("uid","==",currentUser.uid))
+);
+
 const requests=snap.docs.map(d=>({id:d.id,...d.data()}));
-requests.sort((a,b)=>(b.createdAt?.toMillis?.()||0)-(a.createdAt?.toMillis?.()||0));
+requests.sort((a,b)=>
+(b.createdAt?.toMillis?.()||0)-(a.createdAt?.toMillis?.()||0)
+);
+
 list.innerHTML="";
-if(!requests.length){list.textContent="No emergency requests yet.";return;}
+
+if(!requests.length){
+list.textContent="No emergency requests yet.";
+return;
+}
+
 requests.forEach(r=>{
-const item=document.createElement("div");item.className="item";
-const title=document.createElement("strong");title.textContent="Requested: ₹"+money(r.amount);
-const reason=document.createElement("div");reason.className="muted";reason.textContent="Reason: "+(r.reason||"");
+const item=document.createElement("div");
+item.className="item";
+
+const title=document.createElement("strong");
+title.textContent="Requested: ₹"+money(r.amount);
+
+const reason=document.createElement("div");
+reason.className="muted";
+reason.textContent="Reason: "+(r.reason||"");
+
 const status=document.createElement("div");
 status.className=r.status==="approved"?"green":r.status==="rejected"?"red":"muted";
 status.textContent="Status: "+r.status;
-const date=document.createElement("div");date.className="muted";date.textContent=dateText(r.createdAt);
-item.append(title,reason,status,date);list.appendChild(item);
+
+const date=document.createElement("div");
+date.className="muted";
+date.textContent=dateText(r.createdAt);
+
+item.append(title,reason,status,date);
+list.appendChild(item);
 });
-}catch(error){list.textContent="Unable to load requests: "+error.message;}
+
+}catch(error){
+list.textContent="Unable to load requests: "+error.message;
+}
 }
 
 // Admin request list
 async function loadAdminEmergencyRequests(){
-const list=$("adminEmergencyRequests");list.innerHTML="Loading...";
+const list=$("adminEmergencyRequests");
+list.innerHTML="Loading...";
+
 try{
-const snap=await getDocs(query(collection(db,"emergencyRequests"),where("status","==","pending")));
+const snap=await getDocs(
+query(collection(db,"emergencyRequests"),where("status","==","pending"))
+);
+
 const requests=snap.docs.map(d=>({id:d.id,...d.data()}));
-requests.sort((a,b)=>(a.createdAt?.toMillis?.()||0)-(b.createdAt?.toMillis?.()||0));
+requests.sort((a,b)=>
+(a.createdAt?.toMillis?.()||0)-(b.createdAt?.toMillis?.()||0)
+);
+
 list.innerHTML="";
-if(!requests.length){list.textContent="No pending emergency requests.";return;}
+
+if(!requests.length){
+list.textContent="No pending emergency requests.";
+return;
+}
+
 for(const r of requests){
 const userSnap=await getDoc(doc(db,"users",r.uid));
 const member=userSnap.exists()?userSnap.data():{};
-const item=document.createElement("div");item.className="item";
-const title=document.createElement("strong");title.textContent=(member.name||member.email||"Member")+" — ₹"+money(r.amount);
-const reason=document.createElement("div");reason.className="muted";reason.textContent="Reason: "+(r.reason||"");
-const date=document.createElement("div");date.className="muted";date.textContent=dateText(r.createdAt);
-const actions=document.createElement("div");actions.className="actions";
-const approve=document.createElement("button");approve.textContent="Approve";
+
+const item=document.createElement("div");
+item.className="item";
+
+const title=document.createElement("strong");
+title.textContent=(member.name||member.email||"Member")+" — ₹"+money(r.amount);
+
+const reason=document.createElement("div");
+reason.className="muted";
+reason.textContent="Reason: "+(r.reason||"");
+
+const date=document.createElement("div");
+date.className="muted";
+date.textContent=dateText(r.createdAt);
+
+const actions=document.createElement("div");
+actions.className="actions";
+
+const approve=document.createElement("button");
+approve.textContent="Approve";
 approve.onclick=()=>decideEmergency(r.id,true);
-const reject=document.createElement("button");reject.textContent="Reject";reject.className="danger";
+
+const reject=document.createElement("button");
+reject.textContent="Reject";
+reject.className="danger";
 reject.onclick=()=>decideEmergency(r.id,false);
-actions.append(approve,reject);item.append(title,reason,date,actions);list.appendChild(item);
-}
-}catch(error){list.textContent="Unable to load requests: "+error.message;}
+
+actions.append(approve,reject);
+item.append(title,reason,date,actions);
+list.appendChild(item);
 }
 
-// Admin approval / rejection.
-// Approval rechecks eligibility and available fund inside a Firestore transaction.
+}catch(error){
+list.textContent="Unable to load requests: "+error.message;
+}
+}
+
+// Admin approval / rejection
 async function decideEmergency(requestId,approve){
 if(!confirm(approve?"Approve this emergency request?":"Reject this emergency request?"))return;
+
 try{
 const requestRef=doc(db,"emergencyRequests",requestId);
 const summaryRef=doc(db,"summary","main");
@@ -610,43 +932,81 @@ const transactionRef=doc(collection(db,"transactions"));
 
 await runTransaction(db,async tx=>{
 const requestSnap=await tx.get(requestRef);
+
 if(!requestSnap.exists())throw new Error("Request not found.");
+
 const requestData=requestSnap.data();
-if(requestData.status!=="pending")throw new Error("This request has already been processed.");
+
+if(requestData.status!=="pending"){
+throw new Error("This request has already been processed.");
+}
 
 if(!approve){
-tx.update(requestRef,{status:"rejected",decidedAt:serverTimestamp(),decidedBy:currentUser.uid});
+tx.update(requestRef,{
+status:"rejected",
+decidedAt:serverTimestamp(),
+decidedBy:currentUser.uid
+});
 return;
 }
 
 const uid=requestData.uid;
 const amount=Number(requestData.amount);
-const memberTransactions=await tx.get(query(collection(db,"transactions"),where("uid","==",uid)));
-const memberRequests=await tx.get(query(collection(db,"emergencyRequests"),where("uid","==",uid)));
+
+// NOTE: These reads preserve the original app logic.
+// Firestore client transactions do not support query reads through tx.get(query).
+// This approval workflow should be converted to a trusted server-side transaction
+// before relying on it for fund disbursement.
+
+const memberTransactions=await getDocs(
+query(collection(db,"transactions"),where("uid","==",uid))
+);
+
+const memberRequests=await getDocs(
+query(collection(db,"emergencyRequests"),where("uid","==",uid))
+);
+
 const summarySnap=await tx.get(summaryRef);
 
 let contributions=0,withdrawals=0,pendingOther=0;
+
 memberTransactions.forEach(d=>{
 const r=d.data();
 if(r.type==="contribution")contributions+=Number(r.amount||0);
 if(r.type==="withdrawal")withdrawals+=Number(r.amount||0);
 });
+
 memberRequests.forEach(d=>{
-if(d.id!==requestId&&d.data().status==="pending")pendingOther+=Number(d.data().amount||0);
+if(d.id!==requestId&&d.data().status==="pending"){
+pendingOther+=Number(d.data().amount||0);
+}
 });
+
 const net=contributions-withdrawals;
 const eligible=Math.max(0,net-1000-pendingOther);
-if(amount>eligible)throw new Error("Approval denied. Member's eligible amount is ₹"+money(eligible)+".");
+
+if(amount>eligible){
+throw new Error("Approval denied. Member's eligible amount is ₹"+money(eligible)+".");
+}
 
 const balance=summarySnap.exists()?Number(summarySnap.data().totalBalance||0):0;
-if(amount>balance)throw new Error("Insufficient total fund balance.");
+
+if(amount>balance){
+throw new Error("Insufficient total fund balance.");
+}
 
 const memberSnap=await tx.get(doc(db,"users",uid));
 const memberData=memberSnap.exists()?memberSnap.data():{};
 const newBalance=balance-amount;
 
-tx.update(requestRef,{status:"approved",decidedAt:serverTimestamp(),decidedBy:currentUser.uid});
+tx.update(requestRef,{
+status:"approved",
+decidedAt:serverTimestamp(),
+decidedBy:currentUser.uid
+});
+
 tx.set(summaryRef,{totalBalance:newBalance});
+
 tx.set(transactionRef,{
 uid,
 memberName:memberData.name||memberData.email||"Member",
@@ -660,9 +1020,11 @@ emergencyRequestId:requestId
 });
 
 alert(approve?"Emergency request approved and withdrawal recorded.":"Emergency request rejected.");
+
 await loadAdminEmergencyRequests();
 await loadSummary();
 await loadRecords();
+
 }catch(error){
 alert("Unable to process request: "+error.message);
 }
@@ -671,30 +1033,50 @@ alert("Unable to process request: "+error.message);
 // CSV export
 $("excelBtn").onclick=()=>{
 const rows=[["Member","Type","Amount","Description","Date"]];
+
 allRecords.forEach(r=>{
-rows.push([r.memberName||currentProfile.name||"",r.type||"",r.amount||0,r.note||"",dateText(r.createdAt)]);
+rows.push([
+r.memberName||currentProfile.name||"",
+r.type||"",
+r.amount||0,
+r.note||"",
+dateText(r.createdAt)
+]);
 });
-const csv="\uFEFF"+rows.map(row=>row.map(value=>'"'+String(value).replace(/"/g,'""')+'"').join(",")).join("\n");
+
+const csv="\uFEFF"+rows.map(row=>
+row.map(value=>'"'+String(value).replace(/"/g,'""')+'"').join(",")
+).join("\n");
+
 const blob=new Blob([csv],{type:"text/csv;charset=utf-8;"});
 const url=URL.createObjectURL(blob);
-const a=document.createElement("a");a.href=url;a.download="Together-Fund-Transactions.csv";a.click();
+const a=document.createElement("a");
+a.href=url;
+a.download="Together-Fund-Transactions.csv";
+a.click();
 URL.revokeObjectURL(url);
 };
+
 $("pdfBtn").onclick=()=>window.print();
 
-async function logout(){await signOut(auth);}
+async function logout(){
+await signOut(auth);
+}
+
 $("logoutBtn").onclick=logout;
 $("statusLogoutBtn").onclick=logout;
+
 </script>
 
 <script>
 if("serviceWorker" in navigator){
 window.addEventListener("load",function(){
 navigator.serviceWorker.register("./sw.js")
-.then(registration=>console.log("Service Worker registered:",registration.scope))
-.catch(error=>console.error("Service Worker registration failed:",error));
+.then(registration=>console.log("PWA Service Worker registered:",registration.scope))
+.catch(error=>console.error("PWA Service Worker registration failed:",error));
 });
 }
 </script>
+
 </body>
 </html>
