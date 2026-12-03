@@ -19,9 +19,9 @@ messaging.onBackgroundMessage((payload) => {
   const options = {
     body: payload.notification?.body ||
       "Your monthly contribution reminder.",
-    icon: "./icon-512.png",
+    icon: "https://sahadevdas093-cell.github.io/together-fund/icon-512.png",
     data: {
-      url: "./"
+      url: "https://sahadevdas093-cell.github.io/together-fund/"
     }
   };
 
@@ -32,6 +32,8 @@ self.addEventListener("notificationclick", (event) => {
   event.notification.close();
 
   event.waitUntil(
-    clients.openWindow("./")
+    clients.openWindow(
+      "https://sahadevdas093-cell.github.io/together-fund/"
+    )
   );
 });
